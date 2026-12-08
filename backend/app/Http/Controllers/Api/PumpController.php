@@ -6,12 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Models\PumpCommand;
 use App\Services\IrrigationService;
-use App\Services\MqttService;
 use Illuminate\Http\Request;
 
 class PumpController extends Controller
 {
-    public function __construct(private IrrigationService $irrigation, private MqttService $mqtt) {}
+    public function __construct(private IrrigationService $irrigation) {}
 
     public function status(Request $request)
     {
@@ -43,12 +42,9 @@ class PumpController extends Controller
         $device = Device::findOrFail($data['device_id']);
         $cmd = $this->irrigation->createCommand($device, $data['command'], 'manual', $request->user()?->id);
 
-        $topic = $data['command'] === 'on' ? $this->mqtt->topic('pump_on') : $this->mqtt->topic('pump_off');
-
         return response()->json([
             'data' => $cmd,
-            'mqtt' => ['published' => true, 'topic' => $topic, 'qos' => 1, 'retain' => false],
-            'message' => 'Perintah berhasil dikirim ke perangkat. Menunggu konfirmasi eksekusi.',
+            'message' => 'Perintah disimpan dan akan diterima perangkat pada pengiriman data berikutnya.',
         ]);
     }
 
@@ -59,13 +55,7 @@ class PumpController extends Controller
         $cmd = $this->irrigation->emergencyStop($device, $request->user()?->id);
         return response()->json([
             'data' => $cmd,
-            'mqtt' => [
-                'published' => true,
-                'topic' => $this->mqtt->topic('pump_emergency'),
-                'qos' => 1,
-                'retain' => false,
-            ],
-            'message' => 'Emergency stop berhasil dikirim ke perangkat.',
+            'message' => 'Emergency stop disimpan dan akan diterima perangkat pada pengiriman data berikutnya.',
         ]);
     }
 

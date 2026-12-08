@@ -8,22 +8,31 @@ export default function SettingsPage({ dashboard, onSaved }: { dashboard: Dashbo
   const [saving, setSaving] = useState(false);
   const deviceId = dashboard?.device?.id;
 
+  
   const save = async (v: any) => {
     setSaving(true);
+
     try {
-      const { data } = await api.put('/irrigation/settings', { ...v, device_id: deviceId });
-      if (data?.mqtt?.published !== true) {
-        message.warning('Pengaturan tersimpan di database, tetapi konfirmasi MQTT tidak diterima.');
-      } else {
-        message.success(data.message || 'Pengaturan berhasil disimpan dan dikirim ke perangkat.');
-      }
+      const { data } = await api.put('/irrigation/settings', {
+        ...v,
+        device_id: deviceId,
+      });
+
+      message.success(
+        data.message ||
+          'Pengaturan berhasil disimpan. Perangkat akan menerapkan konfigurasi pada pengiriman data berikutnya.'
+      );
+
       onSaved();
     } catch (e: any) {
-      message.error(e?.response?.data?.message || 'Gagal menyimpan pengaturan atau mengirim ke MQTT.');
+      message.error(
+        e?.response?.data?.message || 'Gagal menyimpan pengaturan.'
+      );
     } finally {
       setSaving(false);
     }
   };
+
 
   return (
     <div className="space-y-4">

@@ -5,12 +5,11 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Services\IrrigationService;
-use App\Services\MqttService;
 use Illuminate\Http\Request;
 
 class SettingsController extends Controller
 {
-    public function __construct(private IrrigationService $irrigation, private MqttService $mqtt) {}
+    public function __construct(private IrrigationService $irrigation) {}
 
     public function show(Request $request)
     {
@@ -40,13 +39,7 @@ class SettingsController extends Controller
 
         return response()->json([
             'data' => $setting,
-            'mqtt' => [
-                'published' => true,
-                'topic' => $this->mqtt->topic('config'),
-                'qos' => 1,
-                'retain' => true,
-            ],
-            'message' => 'Pengaturan berhasil disimpan dan dikirim ke perangkat.',
+            'message' => 'Pengaturan berhasil disimpan. Perangkat akan menerima konfigurasi pada pengiriman data berikutnya.',
         ]);
     }
 

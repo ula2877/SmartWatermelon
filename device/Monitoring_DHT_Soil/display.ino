@@ -10,7 +10,7 @@ extern bool pompa;
 extern bool modeAutomatic;
 extern bool emergencyStopped;
 extern unsigned int configVersion;
-extern PubSubClient mqttClient;
+extern bool lastHttpOk;
 
 // =========================================
 // FUNGSI TAMPILAN LCD
@@ -69,9 +69,9 @@ void tampilSerial() {
   Serial.println(emergencyStopped ? "AKTIF" : "tidak");
   Serial.print("Config version  : ");
   Serial.println(configVersion);
-  Serial.print("WiFi / MQTT     : ");
+  Serial.print("WiFi / API      : ");
   Serial.print(WiFi.status() == WL_CONNECTED ? "OK" : "DOWN");
   Serial.print(" / ");
-  Serial.println(mqttClient.connected() ? "OK" : "DOWN");
+  Serial.println(lastHttpOk ? "OK" : "DOWN");
   Serial.println("========================");
 }

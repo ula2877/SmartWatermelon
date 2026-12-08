@@ -62,11 +62,10 @@ export default function DashboardPage({ dashboard, loading, error, onRefresh }: 
     setCmdLoading(true);
     try {
       const { data } = await api.post('/pump/control', { device_id: dashboard!.device!.id, command });
-      if (data?.mqtt?.published !== true) {
-        message.warning(`Perintah ${command.toUpperCase()} tersimpan, tetapi konfirmasi MQTT tidak diterima.`);
-      } else {
-        message.success(data.message || `Perintah ${command.toUpperCase()} berhasil dikirim ke perangkat.`);
-      }
+      message.success(
+        data.message ||
+          `Perintah ${command.toUpperCase()} disimpan dan akan diterima perangkat pada pengiriman data berikutnya.`
+      );
       onRefresh();
     } catch (e: any) { message.error(e?.response?.data?.message || 'Gagal mengirim perintah'); }
     finally { setCmdLoading(false); }
@@ -83,11 +82,10 @@ export default function DashboardPage({ dashboard, loading, error, onRefresh }: 
       // Selalu kirim seluruh konfigurasi terbaru, bukan hanya { mode }.
       const payload = { ...dashboard.settings, device_id: dashboard.device!.id, mode };
       const { data } = await api.put('/irrigation/settings', payload);
-      if (data?.mqtt?.published !== true) {
-        message.warning('Mode tersimpan di database, tetapi konfirmasi MQTT tidak diterima.');
-      } else {
-        message.success(`Mode ${mode === 'automatic' ? 'Otomatis' : 'Manual'} berhasil dikirim ke perangkat.`);
-      }
+      message.success(
+        data.message ||
+          `Mode ${mode === 'automatic' ? 'Otomatis' : 'Manual'} tersimpan. Perangkat akan menerapkannya pada pengiriman data berikutnya.`
+      );
       onRefresh();
     } catch (e: any) { message.error(e?.response?.data?.message || 'Gagal mengubah mode'); }
     finally { setModeLoading(false); }
@@ -99,11 +97,10 @@ export default function DashboardPage({ dashboard, loading, error, onRefresh }: 
     setEstopLoading(true);
     try {
       const { data } = await api.post('/pump/emergency-stop', { device_id: dashboard!.device!.id });
-      if (data?.mqtt?.published !== true) {
-        message.warning('Emergency stop tersimpan, tetapi konfirmasi MQTT tidak diterima.');
-      } else {
-        message.success(data.message || 'Emergency stop berhasil dikirim ke perangkat.');
-      }
+      message.success(
+        data.message ||
+          'Emergency stop disimpan dan akan diterima perangkat pada pengiriman data berikutnya.'
+      );
       onRefresh();
     }
     catch (e: any) { message.error(e?.response?.data?.message || 'Gagal emergency stop'); }

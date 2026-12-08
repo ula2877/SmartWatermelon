@@ -22,10 +22,8 @@ extern int adcSoil;
 extern int soilMoisture;
 extern float temperature;
 extern float humidity;
-extern String deviceUid;
 
-extern PubSubClient mqttClient;
-extern unsigned long lastMqttAttempt;
+bool lastHttpOk = false;
 
 // =========================================
 // WIFI
@@ -43,91 +41,84 @@ void ensureWifi() {
 }
 
 // =========================================
-// MQTT CONNECT / RECONNECT
+// HTTP KE BACKEND
 // =========================================
-void ensureMqtt() {
-  if (WiFi.status() != WL_CONNECTED) return;
-  if (mqttClient.connected()) return;
-
-  if (lastMqttAttempt != 0 && (millis() - lastMqttAttempt) < MQTT_RECONNECT_MS) return;
-  lastMqttAttempt = millis();
-
-  String clientId = String(MQTT_CLIENT_PREFIX) + deviceUid;
-  Serial.print("Menghubungkan MQTT: ");
-  Serial.println(clientId);
-
-  if (!mqttClient.connect(clientId.c_str())) {
-    Serial.print("MQTT gagal, state=");
-    Serial.println(mqttClient.state());
-    return;
+static bool httpPostJson(const String& path, const String& body, String* responseOut = nullptr) {
+#if ENABLE_HTTP_TELEMETRY
+  if (WiFi.status() != WL_CONNECTED) {
+    lastHttpOk = false;
+    return false;
   }
 
-  Serial.println("MQTT terhubung.");
+  HTTPClient http;
+  String url = String(API_BASE_URL) + path;
 
-  // Retained config akan langsung dikirim broker setelah subscribe.
-  mqttClient.subscribe(TOPIC_CONFIG, MQTT_QOS);
-  mqttClient.subscribe(TOPIC_PUMP_ON, MQTT_QOS);
-  mqttClient.subscribe(TOPIC_PUMP_OFF, MQTT_QOS);
-  mqttClient.subscribe(TOPIC_PUMP_EMERGENCY, MQTT_QOS);
+  http.begin(url);
+  http.setTimeout(HTTP_TIMEOUT_MS);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("Accept", "application/json");
+  http.addHeader("X-API-KEY", DEVICE_API_KEY);
+  http.addHeader("X-Device-Uid", DEVICE_UID);
 
-  publishDeviceStatus();
+  int code = http.POST(body);
+  String response = http.getString();
+  http.end();
+
+  Serial.print("HTTP POST ");
+  Serial.print(path);
+  Serial.print(" -> ");
+  Serial.println(code);
+
+  if (responseOut != nullptr) {
+    *responseOut = response;
+  }
+
+  bool ok = (code >= 200 && code < 300);
+  lastHttpOk = ok;
+
+  if (!ok) {
+    Serial.println(response);
+  }
+
+  return ok;
+#else
+  (void)path;
+  (void)body;
+  (void)responseOut;
+  lastHttpOk = false;
+  return false;
+#endif
+}
+
+static String currentIsoTimestamp() {
+  time_t now = time(nullptr);
+  if (now < 1700000000) return ""; // belum sinkron NTP
+  struct tm timeinfo;
+  if (!localtime_r(&now, &timeinfo)) return "";
+  char buf[25];
+  if (strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &timeinfo) == 0) return "";
+  return String(buf);
 }
 
 // =========================================
-// CALLBACK MQTT
+// TERAPKAN KONFIGURASI DARI RESPONSE /iot/readings
 // =========================================
-void mqttCallback(char* topic, byte* payload, unsigned int length) {
-  String message;
-  message.reserve(length);
-  for (unsigned int i = 0; i < length; i++) {
-    message += (char)payload[i];
+void applySettingsFromJson(JsonObjectConst settings) {
+  if (settings.isNull()) return;
+
+  unsigned int newConfigVersion = configVersion;
+  if (settings.containsKey("config_version")) {
+    newConfigVersion = settings["config_version"].as<unsigned int>();
   }
 
-  Serial.print("MQTT [");
-  Serial.print(topic);
-  Serial.print("] ");
-  Serial.println(message);
-
-  String t(topic);
-
-  if (t == TOPIC_CONFIG) {
-    applyConfigPayload(message);
-  } else if (t == TOPIC_PUMP_ON) {
-    handlePumpCommand("on", message);
-  } else if (t == TOPIC_PUMP_OFF) {
-    handlePumpCommand("off", message);
-  } else if (t == TOPIC_PUMP_EMERGENCY) {
-    handlePumpCommand("emergency_stop", message);
-  }
-}
-
-// =========================================
-// TERAPKAN KONFIGURASI LENGKAP
-// =========================================
-void applyConfigPayload(const String& message) {
-  DynamicJsonDocument doc(1024);
-  DeserializationError error = deserializeJson(doc, message);
-
-  if (error) {
-    Serial.print("Config JSON invalid: ");
-    Serial.println(error.c_str());
-    return;
-  }
-
-  // Full payload wajib punya mode. Tolak pesan parsial/asing.
-  if (!doc.containsKey("mode")) {
-    Serial.println("Config ditolak: field mode tidak ada.");
-    return;
-  }
-
-  String requestedUid = doc["device_uid"] | "";
-  if (requestedUid.length() > 0 && requestedUid != String(DEVICE_UID)) {
-    Serial.println("Config ditolak: device_uid tidak cocok.");
+  // Response membaca settings setiap kali. Terapkan hanya jika versi berubah
+  // agar pompa tidak dimatikan berulang kali.
+  if (configVersion != 0 && newConfigVersion == configVersion) {
     return;
   }
 
   bool newModeAutomatic = modeAutomatic;
-  String mode = doc["mode"] | "";
+  String mode = String(settings["mode"] | "");
   if (mode == "manual") {
     newModeAutomatic = false;
   } else if (mode == "automatic") {
@@ -137,8 +128,8 @@ void applyConfigPayload(const String& message) {
     return;
   }
 
-  int newThresholdOn = doc.containsKey("threshold_on") ? doc["threshold_on"].as<int>() : thresholdOn;
-  int newThresholdOff = doc.containsKey("threshold_off") ? doc["threshold_off"].as<int>() : thresholdOff;
+  int newThresholdOn = settings.containsKey("threshold_on") ? settings["threshold_on"].as<int>() : thresholdOn;
+  int newThresholdOff = settings.containsKey("threshold_off") ? settings["threshold_off"].as<int>() : thresholdOff;
 
   if (newThresholdOn < 0 || newThresholdOn > 100 || newThresholdOff < 0 || newThresholdOff > 100) {
     Serial.println("Config ditolak: threshold di luar 0..100.");
@@ -151,10 +142,10 @@ void applyConfigPayload(const String& message) {
 
   int newDryAdc = dryAdc;
   int newWetAdc = wetAdc;
-  if (doc.containsKey("dry_adc")) newDryAdc = doc["dry_adc"].as<int>();
-  else if (doc.containsKey("soil_adc_dry")) newDryAdc = doc["soil_adc_dry"].as<int>();
-  if (doc.containsKey("wet_adc")) newWetAdc = doc["wet_adc"].as<int>();
-  else if (doc.containsKey("soil_adc_wet")) newWetAdc = doc["soil_adc_wet"].as<int>();
+  if (settings.containsKey("dry_adc")) newDryAdc = settings["dry_adc"].as<int>();
+  else if (settings.containsKey("soil_adc_dry")) newDryAdc = settings["soil_adc_dry"].as<int>();
+  if (settings.containsKey("wet_adc")) newWetAdc = settings["wet_adc"].as<int>();
+  else if (settings.containsKey("soil_adc_wet")) newWetAdc = settings["soil_adc_wet"].as<int>();
   if (newDryAdc == newWetAdc || abs(newDryAdc - newWetAdc) < 50) {
     Serial.println("Config ditolak: kalibrasi ADC tidak valid.");
     return;
@@ -166,18 +157,18 @@ void applyConfigPayload(const String& message) {
   unsigned long newReadInterval = sensorReadInterval;
   unsigned long newSendInterval = dataSendInterval;
 
-  if (doc.containsKey("max_pump_duration")) newMaxDuration = doc["max_pump_duration"].as<unsigned long>();
-  else if (doc.containsKey("pump_max_duration")) newMaxDuration = doc["pump_max_duration"].as<unsigned long>();
+  if (settings.containsKey("max_pump_duration")) newMaxDuration = settings["max_pump_duration"].as<unsigned long>();
+  else if (settings.containsKey("pump_max_duration")) newMaxDuration = settings["pump_max_duration"].as<unsigned long>();
 
-  if (doc.containsKey("min_irrigation_interval")) newMinInterval = doc["min_irrigation_interval"].as<unsigned long>();
-  else if (doc.containsKey("min_interval")) newMinInterval = doc["min_interval"].as<unsigned long>();
+  if (settings.containsKey("min_irrigation_interval")) newMinInterval = settings["min_irrigation_interval"].as<unsigned long>();
+  else if (settings.containsKey("min_interval")) newMinInterval = settings["min_interval"].as<unsigned long>();
 
-  if (doc.containsKey("offline_timeout")) newOfflineTimeout = doc["offline_timeout"].as<unsigned long>();
+  if (settings.containsKey("offline_timeout")) newOfflineTimeout = settings["offline_timeout"].as<unsigned long>();
 
-  if (doc.containsKey("sensor_read_interval")) newReadInterval = doc["sensor_read_interval"].as<unsigned long>();
+  if (settings.containsKey("sensor_read_interval")) newReadInterval = settings["sensor_read_interval"].as<unsigned long>();
 
-  if (doc.containsKey("data_send_interval")) newSendInterval = doc["data_send_interval"].as<unsigned long>();
-  else if (doc.containsKey("data_publish_interval")) newSendInterval = doc["data_publish_interval"].as<unsigned long>();
+  if (settings.containsKey("data_send_interval")) newSendInterval = settings["data_send_interval"].as<unsigned long>();
+  else if (settings.containsKey("data_publish_interval")) newSendInterval = settings["data_publish_interval"].as<unsigned long>();
 
   if (newMaxDuration == 0 || newReadInterval == 0 || newSendInterval == 0) {
     Serial.println("Config ditolak: interval/durasi tidak valid.");
@@ -195,7 +186,7 @@ void applyConfigPayload(const String& message) {
   dataSendInterval = newSendInterval;
   dryAdc = newDryAdc;
   wetAdc = newWetAdc;
-  configVersion = doc["config_version"] | configVersion;
+  configVersion = newConfigVersion;
 
   // Config baru = pemulihan aman dari emergency stop.
   // Operator harus sengaja menyimpan pengaturan / mengganti mode di dashboard.
@@ -208,24 +199,31 @@ void applyConfigPayload(const String& message) {
   Serial.print(" version=");
   Serial.println(configVersion);
 
-  publishDeviceStatus();
-
   // Terapkan segera setelah config masuk.
   if (sensorSoilOK) kontrolPompa();
+
+  kirimStatusPerangkat();
 }
 
 // =========================================
-// PERINTAH POMPA
+// PERINTAH POMPA DARI RESPONSE /iot/readings
 // =========================================
-void handlePumpCommand(const char* command, const String& message) {
-  String commandUid = "";
-  DynamicJsonDocument doc(384);
+void handlePumpCommand(JsonObjectConst command) {
+  String commandUid = command["command_uid"] | "";
+  String cmd = command["command"] | "";
+  String source = command["source"] | "manual";
 
-  if (!deserializeJson(doc, message)) {
-    commandUid = doc["command_uid"] | "";
+  // Backend menyimpan emergency stop sebagai command "off" + source "safety".
+  if (source == "safety") {
+    cmd = "emergency_stop";
   }
 
-  if (strcmp(command, "on") == 0) {
+  if (commandUid.length() == 0) {
+    Serial.println("Command diabaikan: command_uid kosong.");
+    return;
+  }
+
+  if (cmd == "on") {
     if (emergencyStopped) {
       Serial.println("ON diabaikan: emergency stop aktif.");
       kirimAck(commandUid, "failed", "Emergency stop aktif.");
@@ -241,12 +239,12 @@ void handlePumpCommand(const char* command, const String& message) {
     applyPumpState(true, "manual_on");
     kirimAck(commandUid, "executed", nullptr);
 
-  } else if (strcmp(command, "off") == 0) {
+  } else if (cmd == "off") {
     manualPumpRequest = false;
     applyPumpState(false, "manual_off");
     kirimAck(commandUid, "executed", nullptr);
 
-  } else if (strcmp(command, "emergency_stop") == 0) {
+  } else if (cmd == "emergency_stop") {
     emergencyStopped = true;
     manualPumpRequest = false;
     applyPumpState(false, "emergency_stop");
@@ -258,54 +256,36 @@ void handlePumpCommand(const char* command, const String& message) {
 
     Serial.println("EMERGENCY STOP AKTIF.");
     kirimAck(commandUid, "executed", nullptr);
+
+  } else {
+    Serial.print("Command tidak dikenal: ");
+    Serial.println(cmd);
+    kirimAck(commandUid, "failed", "Command tidak dikenal.");
   }
 }
 
 // =========================================
-// HTTP KE BACKEND (opsional)
+// PROSES RESPONSE BACKEND
 // =========================================
-static bool httpPostJson(const String& path, const String& body) {
-#if ENABLE_HTTP_TELEMETRY
-  if (WiFi.status() != WL_CONNECTED) return false;
+void prosesResponseBackend(const String& payload) {
+  DynamicJsonDocument doc(2048);
+  DeserializationError error = deserializeJson(doc, payload);
 
-  HTTPClient http;
-  String url = String(API_BASE_URL) + path;
-
-  http.begin(url);
-  http.setTimeout(HTTP_TIMEOUT_MS);
-  http.addHeader("Content-Type", "application/json");
-  http.addHeader("X-API-KEY", DEVICE_API_KEY);
-  http.addHeader("X-Device-Uid", DEVICE_UID);
-
-  int code = http.POST(body);
-  String response = http.getString();
-  http.end();
-
-  Serial.print("HTTP POST ");
-  Serial.print(path);
-  Serial.print(" -> ");
-  Serial.println(code);
-
-  if (code < 200 || code >= 300) {
-    Serial.println(response);
-    return false;
+  if (error) {
+    Serial.print("Response JSON invalid: ");
+    Serial.println(error.c_str());
+    return;
   }
-  return true;
-#else
-  (void)path;
-  (void)body;
-  return false;
-#endif
-}
 
-static String currentIsoTimestamp() {
-  time_t now = time(nullptr);
-  if (now < 1700000000) return ""; // belum sinkron NTP
-  struct tm timeinfo;
-  if (!localtime_r(&now, &timeinfo)) return "";
-  char buf[25];
-  if (strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &timeinfo) == 0) return "";
-  return String(buf);
+  JsonObjectConst settings = doc["settings"].as<JsonObjectConst>();
+  if (!settings.isNull()) {
+    applySettingsFromJson(settings);
+  }
+
+  JsonObjectConst pumpCommand = doc["pump_command"].as<JsonObjectConst>();
+  if (!pumpCommand.isNull()) {
+    handlePumpCommand(pumpCommand);
+  }
 }
 
 void kirimTelemetri() {
@@ -334,15 +314,19 @@ void kirimTelemetri() {
   String body;
   serializeJson(doc, body);
 
+  String response;
   // Simpan alasan sampai backend benar-benar menerima reading.
   // Backend idempoten, jadi pengiriman ulang tidak membuat riwayat ganda.
-  if (httpPostJson("/iot/readings", body)) {
+  if (httpPostJson("/iot/readings", body, &response)) {
     pendingPumpReason = "";
+
+    // Konfigurasi dan perintah pompa diterima langsung dari response ini.
+    prosesResponseBackend(response);
   }
 #endif
 }
 
-void publishDeviceStatus() {
+void kirimStatusPerangkat() {
 #if ENABLE_HTTP_TELEMETRY
   DynamicJsonDocument doc(384);
   doc["pump_actual_status"] = pompa;

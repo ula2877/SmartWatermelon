@@ -6,7 +6,6 @@
 #include <LiquidCrystal_I2C.h>
 #include <DHT.h>
 #include <WiFi.h>
-#include <PubSubClient.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <time.h>
@@ -28,23 +27,8 @@
 // WIFI
 // =========================================
 // GANTI dengan kredensial WiFi Anda.
-#define WIFI_SSID     "GANTI_SSID_WIFI"
-#define WIFI_PASSWORD "GANTI_PASSWORD_WIFI"
-
-// =========================================
-// MQTT (broker publik EMQX)
-// =========================================
-#define MQTT_BROKER  "broker.emqx.io"
-#define MQTT_PORT    1883
-#define MQTT_QOS     1
-
-#define TOPIC_CONFIG          "smart-irrigation/config"
-#define TOPIC_PUMP_ON         "smart-irrigation/pump/on"
-#define TOPIC_PUMP_OFF        "smart-irrigation/pump/off"
-#define TOPIC_PUMP_EMERGENCY  "smart-irrigation/pump/emergency-stop"
-
-#define MQTT_CLIENT_PREFIX "smart-irrigation-esp32-"
-#define MQTT_RECONNECT_MS  5000
+#define WIFI_SSID     "smart"
+#define WIFI_PASSWORD "smart123"
 
 // =========================================
 // NTP (untuk recorded_at WIB)
@@ -54,19 +38,20 @@
 #define WIB_OFFSET_SECONDS (7 * 3600)
 
 // =========================================
-// BACKEND HTTP (opsional, untuk histori & status)
+// BACKEND HTTP
 // =========================================
+// Konfigurasi dan perintah pompa diterima dari response POST /iot/readings.
 // Set 0 jika belum memakai backend HTTP.
 #define ENABLE_HTTP_TELEMETRY 1
-#define API_BASE_URL   "http://192.168.1.100:8000/api/v1"
+#define API_BASE_URL   "https://api.smartwatermelon.my.id/api/v1"
 #define DEVICE_UID     "ESP32-001"
 #define DEVICE_API_KEY "smart-irrigation-device-key"
-#define HTTP_TIMEOUT_MS 2500
+#define HTTP_TIMEOUT_MS 10000
 
-#define FIRMWARE_VERSION "2.0.0-mqtt"
+#define FIRMWARE_VERSION "2.1.0-http"
 
 // =========================================
-// DEFAULT KONFIGURASI (sebelum retained config diterima)
+// DEFAULT KONFIGURASI (sebelum config dari server diterima)
 // =========================================
 static const bool          DEFAULT_MODE_AUTOMATIC       = true;
 static const int           DEFAULT_THRESHOLD_ON         = 30;

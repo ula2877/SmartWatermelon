@@ -12,20 +12,46 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
     Route::get('/health', function () {
-        $db = ['status' => 'ok'];
+        // 1. Check database
+        $db = [
+            'status' => 'ok',
+            'database' => null,
+        ];
+
         try {
             \Illuminate\Support\Facades\DB::connection()->getPdo();
-            $db['database'] = \Illuminate\Support\Facades\DB::connection()->getDatabaseName();
+
+            $db['database'] = \Illuminate\Support\Facades\DB::connection()
+                ->getDatabaseName();
+
         } catch (\Throwable $e) {
-            $db = ['status' => 'error', 'message' => $e->getMessage()];
+            \Illuminate\Support\Facades\Log::error(
+                'Health Check Database Failed',
+                ['error' => $e->getMessage()]
+            );
+
+            $db = [
+                'status' => 'error',
+                'message' => 'Database connection failed.',
+            ];
         }
 
-        $ok = $db['status'] === 'ok';
+        // 2. Backend status
+        // Jika endpoint berhasil dijalankan, Laravel dapat merespons.
+        $backend = 'ok';
+
+        // 3. Determine overall status
+        $ok = ($backend === 'ok' && $db['status'] === 'ok');
+
         return response()->json([
             'status' => $ok ? 'ok' : 'degraded',
-            'backend' => 'ok',
+
+            'backend' => $backend,
+
             'database' => $db,
+
             'timestamp' => now('Asia/Jakarta')->toIso8601String(),
+
         ], $ok ? 200 : 503);
     });
 

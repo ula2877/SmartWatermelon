@@ -19,7 +19,7 @@ bool pompa = false;
 bool sensorSoilOK = false;
 
 // =========================================
-// VARIABEL KONFIGURASI (dari MQTT)
+// VARIABEL KONFIGURASI (dari server)
 // =========================================
 bool modeAutomatic = DEFAULT_MODE_AUTOMATIC;
 int thresholdOn = DEFAULT_THRESHOLD_ON;
@@ -51,17 +51,9 @@ bool telemetryNowRequested = false;
 // =========================================
 unsigned long previousSensor = 0;
 unsigned long lastTelemetryAt = 0;
-unsigned long lastMqttAttempt = 0;
 bool firstReading = true;
 
 unsigned long waktuMulaiPompa = 0; // dipakai juga oleh buzzer.ino
-
-// =========================================
-// KONEKSI
-// =========================================
-WiFiClient wifiClient;
-PubSubClient mqttClient(wifiClient);
-String deviceUid = DEVICE_UID;
 
 // Forward declarations (tab lain di-sketch ini)
 void buzzerStartup();
@@ -72,11 +64,10 @@ void tampilLCD();
 void tampilSerial();
 
 void ensureWifi();
-void ensureMqtt();
-void mqttCallback(char* topic, byte* payload, unsigned int length);
-void applyConfigPayload(const String& message);
-void handlePumpCommand(const char* command, const String& message);
-void publishDeviceStatus();
+void applySettingsFromJson(JsonObjectConst settings);
+void prosesResponseBackend(const String& payload);
+void handlePumpCommand(JsonObjectConst command);
+void kirimStatusPerangkat();
 void kirimTelemetri();
 void kirimAck(const String& commandUid, const char* status, const char* errorMessage);
 void applyPumpState(bool on, const char* reason);
@@ -114,24 +105,15 @@ void setup() {
 
   buzzerStartup();
 
-  // ID unik perangkat, aman dari benturan client MQTT.
-  uint64_t chipId = ESP.getEfuseMac();
-  deviceUid = String(DEVICE_UID) + "-" + String((uint32_t)(chipId & 0xFFFFFF), HEX);
-
   WiFi.mode(WIFI_STA);
   ensureWifi();
-
-  mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
-  mqttClient.setCallback(mqttCallback);
-  mqttClient.setKeepAlive(30);
-  mqttClient.setBufferSize(1024);
 
   delay(1500);
   lcd.clear();
 
-  Serial.println("SMART FARMING SYSTEM READY (MQTT)");
-  Serial.print("Client ID: ");
-  Serial.println(MQTT_CLIENT_PREFIX + deviceUid);
+  Serial.println("SMART FARMING SYSTEM READY (HTTP)");
+  Serial.print("Backend: ");
+  Serial.println(API_BASE_URL);
 }
 
 // =========================================
@@ -141,8 +123,6 @@ void loop() {
   unsigned long currentMillis = millis();
 
   ensureWifi();
-  ensureMqtt();
-  mqttClient.loop();
 
   if (firstReading || (currentMillis - previousSensor >= sensorReadInterval * 1000UL)) {
     previousSensor = currentMillis;

@@ -12,14 +12,20 @@ class IotController extends Controller
 {
     public function __construct(private SensorService $sensors, private IrrigationService $irrigation) {}
 
+    
     public function readings(Request $request)
     {
-        // ESP32 boleh mengirim boolean (true/false) atau string "ON"/"OFF".
+        // ESP32 boleh mengirim boolean atau string ON/OFF.
         if ($request->has('pump_status')) {
-            $request->merge(['pump_status' => $this->normalizePumpStatus($request->input('pump_status'))]);
+            $request->merge([
+                'pump_status' => $this->normalizePumpStatus(
+                    $request->input('pump_status')
+                )
+            ]);
         }
 
         $device = $request->attributes->get('device');
+
         $data = $request->validate([
             'device_uid' => 'nullable|string|max:100',
             'temperature' => 'required|numeric|between:-20,80',
@@ -33,9 +39,54 @@ class IotController extends Controller
             'firmware_version' => 'nullable|string|max:50',
         ]);
 
+        // 1. Simpan data sensor seperti sebelumnya.
         $reading = $this->sensors->storeReading($device, $data);
-        return response()->json(['message' => 'Data diterima.', 'data' => $this->sensors->readingToArray($reading)]);
+
+        // 2. Ambil pengaturan terbaru dari database.
+        $setting = $this->irrigation->ensureDefaults($device);
+
+        // 3. Ambil perintah pompa yang masih pending.
+        $pumpCommand = PumpCommand::where('device_id', $device->id)
+            ->whereIn('status', ['pending', 'failed'])
+            ->where(function ($query) {
+                $query->whereNull('expires_at')
+                    ->orWhere('expires_at', '>=', now());
+            })
+            ->orderByRaw("CASE WHEN source = 'safety' THEN 0 ELSE 1 END")
+            ->orderBy('requested_at')
+            ->first([
+                'command_uid',
+                'command',
+                'source',
+                'status',
+                'requested_at',
+                'expires_at',
+            ]);
+
+        // 3. Kembalikan data sensor dan pengaturan kepada ESP32.
+        return response()->json([
+            'message' => 'Data diterima.',
+
+            'data' => $this->sensors->readingToArray($reading),
+
+            'pump_command' => $pumpCommand,
+
+            'settings' => [
+                'mode' => $setting->mode,
+                'threshold_on' => $setting->threshold_on,
+                'threshold_off' => $setting->threshold_off,
+                'max_pump_duration' => $setting->max_pump_duration,
+                'min_irrigation_interval' => $setting->min_irrigation_interval,
+                'sensor_read_interval' => $setting->sensor_read_interval,
+                'data_send_interval' => $setting->data_send_interval,
+                'offline_timeout' => $setting->offline_timeout,
+                'dry_adc' => $setting->dry_adc,
+                'wet_adc' => $setting->wet_adc,
+                'config_version' => $setting->config_version,
+            ],
+        ]);
     }
+
 
     public function config(Request $request)
     {

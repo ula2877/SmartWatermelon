@@ -14,8 +14,6 @@ use Illuminate\Validation\ValidationException;
 
 class IrrigationService
 {
-    public function __construct(private MqttService $mqtt) {}
-
     public function ensureDefaults(Device $device): IrrigationSetting
     {
         $setting = $device->irrigationSetting;
@@ -72,7 +70,7 @@ class IrrigationService
         }
 
         // Kalibrasi ADC harus valid agar firmware tidak menolak config yang
-        // dikirim lewat MQTT (firmware mensyaratkan selisih minimal 50).
+        // dikirim ke perangkat (firmware mensyaratkan selisih minimal 50).
         $dryAdc = (int) ($data['dry_adc'] ?? $setting->dry_adc);
         $wetAdc = (int) ($data['wet_adc'] ?? $setting->wet_adc);
         if ($dryAdc < 0 || $dryAdc > 4095 || $wetAdc < 0 || $wetAdc > 4095) {
@@ -106,19 +104,8 @@ class IrrigationService
         $setting = $setting->fresh();
         $this->logActivity($device, $userId, 'settings_updated', 'Pengaturan irigasi diperbarui.', ['config_version' => $setting->config_version]);
 
-        // DB sudah tersimpan. Jika publish gagal, request harus gagal agar UI
-        // tidak menampilkan status berhasil.
-        try {
-            $this->mqtt->publishConfig($setting, 'settings_update');
-        } catch (\Throwable $e) {
-            $this->logActivity($device, $userId, 'mqtt_publish_failed', 'Gagal mengirim konfigurasi ke MQTT.', [
-                'config_version' => $setting->config_version,
-                'error' => $e->getMessage(),
-            ]);
-            throw new \App\Exceptions\MqttPublishException(
-                'Pengaturan tersimpan di database, tetapi gagal dikirim ke perangkat. '.$e->getMessage()
-            );
-        }
+        // Konfigurasi tidak dikirim langsung. ESP32 menerima settings pada
+        // response berikutnya dari POST /iot/readings (berdasarkan config_version).
 
         return $setting;
     }
@@ -156,25 +143,10 @@ class IrrigationService
         ]);
 
         $action = $command === 'on' ? 'pump_on_requested' : 'pump_off_requested';
-        $desc = $command === 'on' ? 'Perintah menyalakan pompa dikirim.' : 'Perintah mematikan pompa dikirim.';
+        $desc = $command === 'on' ? 'Perintah menyalakan pompa disimpan.' : 'Perintah mematikan pompa disimpan.';
         $this->logActivity($device, $userId, $action, $desc, ['command_uid' => $cmd->command_uid, 'source' => $source]);
 
-        try {
-            $this->mqtt->publishCommand($cmd);
-        } catch (\Throwable $e) {
-            $cmd->status = 'failed';
-            $cmd->error_message = 'Gagal publish MQTT: '.$e->getMessage();
-            $cmd->save();
-
-            $this->logActivity($device, $userId, 'mqtt_publish_failed', 'Gagal mengirim perintah pompa ke MQTT.', [
-                'command_uid' => $cmd->command_uid,
-                'command' => $command,
-                'error' => $e->getMessage(),
-            ]);
-            throw new \App\Exceptions\MqttPublishException(
-                'Perintah tersimpan di database, tetapi gagal dikirim ke perangkat. '.$e->getMessage()
-            );
-        }
+        // Perintah akan diterima ESP32 pada response POST /iot/readings berikutnya.
 
         return $cmd;
     }
@@ -194,21 +166,7 @@ class IrrigationService
         ]);
         $this->logActivity($device, $userId, 'emergency_stop', 'Emergency stop diaktifkan.', ['command_uid' => $cmd->command_uid]);
 
-        try {
-            $this->mqtt->publishCommand($cmd);
-        } catch (\Throwable $e) {
-            $cmd->status = 'failed';
-            $cmd->error_message = 'Gagal publish MQTT: '.$e->getMessage();
-            $cmd->save();
-
-            $this->logActivity($device, $userId, 'mqtt_publish_failed', 'Gagal mengirim emergency stop ke MQTT.', [
-                'command_uid' => $cmd->command_uid,
-                'error' => $e->getMessage(),
-            ]);
-            throw new \App\Exceptions\MqttPublishException(
-                'Emergency stop tersimpan di database, tetapi gagal dikirim ke perangkat. '.$e->getMessage()
-            );
-        }
+        // Perintah akan diterima ESP32 pada response POST /iot/readings berikutnya.
 
         return $cmd;
     }

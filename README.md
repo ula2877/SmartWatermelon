@@ -12,8 +12,8 @@ Aplikasi web dashboard monitoring dan kontrol penyiraman tanaman berbasis IoT (L
 - Pengaturan irigasi/monitoring/kalibrasi ADC tanah per perangkat.
 - Halaman perangkat IoT (status online/offline, last seen, config sync).
 - API khusus ESP32 dengan autentikasi `X-API-KEY` + `X-Device-Uid`.
-- Sinkronisasi konfigurasi & mode ke ESP32 via MQTT (`broker.emqx.io`, QoS 1).
-- Kontrol pompa via MQTT: ON, OFF, dan Emergency Stop.
+- Sinkronisasi konfigurasi & mode ke ESP32 melalui response `POST /iot/readings`.
+- Kontrol pompa ON, OFF, dan Emergency Stop melalui antrean perintah yang diterima ESP32 pada response `POST /iot/readings`.
 
 ## Tech Stack
 - **Frontend**: React + Vite + TypeScript, Tailwind CSS, Ant Design, Recharts, Axios, Zustand, Lucide React, Day.js.
@@ -66,35 +66,25 @@ Frontend berjalan di `http://localhost:5173` (proxy `/api` ke backend).
 
 ## Akun Demo
 - Email: `admin@smart-irrigation.local`
-- Password: `password123`
+- Password: `smart123`
 
-## MQTT (Konfigurasi & Kontrol)
+## Sinkronisasi Konfigurasi & Perintah
 
-Aplikasi menggunakan MQTT untuk mengirim konfigurasi dan perintah ke ESP32.
+Aplikasi **tidak menggunakan MQTT**. Backend dan ESP32 hanya berkomunikasi lewat HTTP API.
 
-- Broker: `broker.emqx.io:1883`
-- QoS: `1`
-- Topic:
-  - `smart-irrigation/config` (retained, konfigurasi + mode)
-  - `smart-irrigation/pump/on` (retain false)
-  - `smart-irrigation/pump/off` (retain false)
-  - `smart-irrigation/pump/emergency-stop` (retain false)
-- Konfigurasi backend: lihat blok `MQTT_*` di `backend/.env`.
-- Dokumentasi lengkap: [`MQTT_DOCUMENTATION.md`](MQTT_DOCUMENTATION.md).
-
-Install dependency MQTT backend:
-
-```bash
-cd backend
-composer require php-mqtt/client
-```
+- Pengaturan yang disimpan di dashboard langsung masuk ke database (`config_version` bertambah).
+- Setiap kali ESP32 mengirim `POST /iot/readings`, response berisi:
+  - `settings`: konfigurasi terbaru (mode, threshold, interval, kalibrasi ADC, `config_version`).
+  - `pump_command`: perintah pompa pending (ON/OFF/emergency stop), bila ada.
+- ESP32 hanya menerapkan `settings` jika `config_version` berubah.
+- Perintah pompa dikirim lewat response yang sama; ESP32 mengirim ACK ke `/iot/commands/{command_uid}/ack`.
 
 ## Beralih ke Perangkat Fisik (ESP32)
 1. Daftarkan perangkat nyata di tabel `devices` dengan `device_uid` dan `api_key_hash` (bcrypt dari API key perangkat).
 2. Pastikan ESP32 mengirim header:
    - `X-API-KEY: <api-key-asli>`
    - `X-Device-Uid: <device_uid>`
-3. ESP32 memanggil endpoint IoT (lihat di bawah) dan subscribe ke topic MQTT untuk menerima konfigurasi/perintah.
+3. ESP32 memanggil endpoint IoT (lihat di bawah) dan menerima konfigurasi/perintah dari response `POST /iot/readings`.
 4. Backend tidak mempercayai `device_uid` di payload saja; autentikasi wajib lewat header API key.
 5. Gunakan HTTPS di produksi.
 
@@ -123,7 +113,7 @@ Base: `/api/v1`
 - `GET /irrigation/export` (xlsx, mengikuti filter)
 
 Riwayat penyiraman dibuat **otomatis di backend** dari perubahan `pump_status`
-pada `/iot/readings`, bukan dari ACK perintah MQTT:
+pada `/iot/readings`, bukan dari ACK perintah:
 
 - `OFF -> ON` membuat satu sesi `active` (waktu mulai, mode, tanah awal, penyebab mulai).
 - `ON -> ON` dan `OFF -> OFF` tidak membuat catatan baru.

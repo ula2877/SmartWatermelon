@@ -97,9 +97,34 @@ Content-Type: application/json
     "irrigation_mode": "automatic",
     "pump_reason": null,
     "recorded_at": "2026-11-23T03:30:00+00:00"
+  },
+  "settings": {
+    "mode": "automatic",
+    "threshold_on": 30,
+    "threshold_off": 60,
+    "max_pump_duration": 120,
+    "min_irrigation_interval": 300,
+    "sensor_read_interval": 10,
+    "data_send_interval": 10,
+    "offline_timeout": 60,
+    "dry_adc": 3500,
+    "wet_adc": 1500,
+    "config_version": 3
+  },
+  "pump_command": {
+    "command_uid": "uuid...",
+    "command": "on",
+    "source": "manual",
+    "status": "pending",
+    "requested_at": "2026-11-23T03:30:00.000000Z",
+    "expires_at": "2026-11-23T03:31:00.000000Z"
   }
 }
 ```
+
+`settings` selalu dikirim. ESP32 cukup menerapkannya saat `config_version` berubah.
+`pump_command` bernilai `null` jika tidak ada perintah pending. Perintah emergency stop
+dikirim sebagai `command: "off"` dengan `source: "safety"`.
 
 ### Response Error Validasi (422)
 ```json
@@ -118,11 +143,14 @@ Backend mencatat riwayat penyiraman dari transisi `pump_status` pada endpoint in
 - `pump_reason = emergency_stop`: sesi ditutup dengan status `Emergency Stopped`.
 
 Reading yang dikirim ulang / reconnect dengan `recorded_at` lebih lama diabaikan untuk
-pembuatan riwayat (tetap disimpan sebagai histori sensor). Perintah MQTT dan ACK bukan
+pembuatan riwayat (tetap disimpan sebagai histori sensor). Perintah pompa dan ACK bukan
 bukti pompa sudah berubah; hanya reading aktual dari ESP32 yang dipakai.
 
-## 2. Ambil Konfigurasi
+## 2. Ambil Konfigurasi (opsional)
 **GET** `/iot/config`
+
+Firmware saat ini tidak memanggil endpoint ini karena konfigurasi sudah disertakan
+pada response `POST /iot/readings`. Endpoint tetap tersedia untuk kebutuhan diagnostik.
 
 ### Response Sukses (200)
 ```json
